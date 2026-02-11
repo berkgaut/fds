@@ -1,0 +1,277 @@
+#!/bin/sh
+
+#|-fds - a self-modifying shell-script wrapper
+#  Rationale: NONE
+#  This script is inspired by self-contained Smalltalk VM images.
+# 
+#  An instance of this script packs together:
+#   - the wrapper script itself
+#   - environment variables for payload
+#   - payload script
+#
+#  To change environment variables, replace the payload script or update itself,
+#  this script modifies itself
+#
+#|-The default action is to execute the payload script passing the args intact
+#  
+#|-If first arg is `fds`, the command is interpreted by fds wrapper script as follows
+#|- fds version
+#|- fds wrap FILE            output a copy of fds script using FILE as payload
+#|- fds wrap --url URL       output a copy of fds script downloading payload from URL
+#|-                          (requires `curl`)
+#|- fds wrap --again         modify the script, fetching the payload again
+#|- fds set VAR VALUE        set an environment for payload script
+#|- fds unset VAR            remove VAR from environment
+#|- fds show source          output the source of current payload (FILE or URL)
+#|- fds help
+
+### start: fds_state
+FDS_SOURCE=
+FDS_SOURCE_TYPE=
+FDS_SOURCE_TIMESTAMP=
+### end: fds_state
+
+### start: fds_wrapper_code
+FDS_VERSION=1.1
+FDS_ABSOLUTE_DIRECTORY=$(cd -- "$(dirname -- "$0")" > /dev/null 2>&1 && pwd)
+FDS_SCRIPT_NAME=$(basename -- "$0")
+FDS_SCRIPT_ABSOLUTE="${FDS_ABSOLUTE_DIRECTORY}"/"$FDS_SCRIPT_NAME"
+
+fds_valid_varname() {
+    case $1 in
+        ''|*[!A-Za-z0-9_]*|[0-9]*)
+            return 1 ;;  #false
+        *)
+            return 0 ;;  #true
+    esac
+}
+
+fds_help() {
+    grep '^#|-' "$0" | sed -e 's/#|-//g'
+}
+
+fds_error() {
+    echo "$2" 2>&1
+    exit $1
+}
+
+if [ "$1" = "fds" ]; then
+    action=none
+    variable=
+    value=
+    payload=
+    destination=
+
+    shift
+    case "$1" in
+        version)
+            echo "fds version ${FDS_VERSION}"
+            exit 0
+            ;;
+        wrap)
+            shift
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --output)
+                        shift
+                        destination="$1"
+                        shift
+                        ;;
+                    --again)
+                        shift
+                        if [ -z "$FDS_SOURCE_TYPE" ]; then
+                            fds_error 1 "no previously set source, could not wrap --again, use wrap FILE or wrap --url URL"
+                        fi
+                        action=wrap
+                        destination="$FDS_SCRIPT_ABSOLUTE"
+                        ;;
+                    --url)
+                        shift
+                        if [ -z "$1" ]; then
+                            fds_error 1 "wrap --url requires an URL parameter"
+                        fi
+                        FDS_SOURCE="$1"
+                        FDS_SOURCE_TYPE=URL
+                        action=wrap
+                        shift
+                        ;;
+                    *)
+                        if [ -z "$1" ]; then
+                            fds_error 1 "wrap requires a FILE parameter"
+                        fi
+                        FDS_SOURCE="$1"
+                        FDS_SOURCE_TYPE=FILE
+                        action=wrap
+                        shift
+                esac
+            done
+            ;;
+        set)
+            shift
+            if fds_valid_varname "$1"; then
+                action=set_variable
+                variable=$1
+                value="$2"
+                destination="$FDS_SCRIPT_ABSOLUTE"
+            else
+                fds_error 1 "VAR should be a valid variable name, $1 is not"
+            fi
+            ;;
+        unset)
+            shift
+            if fds_valid_varname "$1"; then
+                action=unset_variable
+                variable=$1
+                destination="$FDS_SCRIPT_ABSOLUTE"
+            else
+                fds_error 1 "VAR should be a valid variable name, $1 is not"
+            fi
+            ;;
+        show)
+            shift
+            case $1 in
+                source)
+                    echo "FDS_SOURCE_TYPE=$FDS_SOURCE_TYPE FDS_SOURCE=$FDS_SOURCE"
+                    exit 0
+                    ;;
+                *)
+                    fds_error 1 "unsupported fds show param $1"
+                    ;;
+            esac
+            ;;
+        help)
+            shift
+            action=help
+            ;;
+        *)
+            action=help
+            ;;
+    esac
+    if [ "$action" = "help" ]; then
+        fds_help
+        exit 0
+    fi
+    # read payload for wrap actions
+    if [ "$action" = "wrap" -o "$action" = "wrap_again" ]; then
+        case $FDS_SOURCE_TYPE in
+            FILE)
+                payload=$(cat -- "$FDS_SOURCE")
+                ;;
+            URL)
+                if ! curl --version > /dev/null; then
+                    fds_error 3 "missing curl"
+                fi
+                payload=$(curl --fail --show-error --silent --location --output - -- "$FDS_SOURCE")
+                ;;
+            '')
+                fds_error 1 "unspecififed FDS_SOURCE_TYPE"
+                ;;
+            *)
+                fds_error 3 "unsupported FDS_SOURCE_TYPE ${FDS_SOURCE_TYPE}"
+                ;;
+        esac
+    else
+        payload=
+    fi
+    # loop through source script performing necessary transformation
+    transform() {
+        ignore_section=
+        current_section=
+        while IFS= read -r line; do
+            case "$line" in
+                '### start: fds_state')
+                    current_section=fds_state
+                    if [ $action = wrap -o $action == wrap_again ]; then
+                        echo '### start: fds_state'
+                        ignore_section=true
+                        echo "FDS_SOURCE=\"$FDS_SOURCE\""
+                        echo "FDS_SOURCE_TYPE=\"$FDS_SOURCE_TYPE\""
+                        echo "FDS_SOURCE_TIMESTAMP=$(date +%s)"
+                    fi
+                    ;;
+                '### end: fds_state')
+                    if [ "$current_section" != fds_state ]; then
+                        fds_error 20 "'end: fds_state' not preceeded by 'start: fds_state'"
+                    fi
+                    ignore_section=
+                    current_section=
+                    ;;
+                '### start: payload')
+                    current_section=payload
+                    if [ "$action" == wrap -o "$action" == wrap_again ]; then
+                        echo '### start: payload'
+                        ignore_section=true
+                        echo "$payload"
+                    fi
+                    ;;
+                '### end: payload')
+                    if [ "$current_section" != payload ]; then
+                        fds_error 20 "'end: payload' not preceeded by 'start: payload'"
+                    fi
+                    ignore_section=
+                    current_section=
+                    ;;
+                '# start: environment')
+                    current_section=environment
+                    ;;
+                '# end: environment')
+                    if [ "$action" == "set_variable" -a -n "$variable" ]; then
+                        # TODO: handle escaping of the value
+                        echo "export $variable=$value"
+                    fi
+                    current_section=
+                    ;;
+                "export $variable="*)
+                    case $action in
+                        set_variable)
+                            # TODO: handle escaping of the value
+                            line="export $variable=$value"
+                            variable=
+                            value=
+                            ;;
+                        unset_variable)
+                            line=""
+                            ;;
+                        *)
+                            # do nothing
+                            ;;
+                    esac
+                    ;;
+                *)
+                    ;;
+            esac
+            if [ -z "$ignore_section"  ]; then
+                echo "$line"
+            fi
+        done <"$FDS_SCRIPT_ABSOLUTE"
+    }
+    case "$action" in
+        # modify this script
+        wrap|set_variable|unset_variable)
+            if [ -z "$destination" ]; then
+                transform
+            else
+                temp_file="$(mktemp -t "$FDS_SCRIPT_NAME")"
+                transform > "$temp_file"
+                mv "$temp_file" "$destination"
+                chmod a+x "$destination"
+            fi
+            ;;
+        # for other actions, no transformation
+        *)
+            ;;
+    esac
+    exit 0
+fi
+
+### end: fds_wrapper_code
+
+# start: environment
+# end: environment
+
+### start: payload
+
+echo "fds script with default payload"
+fds_help
+
+### end: payload

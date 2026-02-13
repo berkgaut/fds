@@ -51,8 +51,16 @@ fds_help() {
 }
 
 fds_error() {
-    echo "$2" 2>&1
+    echo "$2" 1>&2 # redirect to stderr
     exit $1
+}
+
+emit_export_var() {
+    printf "export %s='%s'\n" "$1" "$(printf '%s' "$2" | sed "s/'/'\\\\''/g")"
+}
+
+emit_assign_var() {
+    printf "%s='%s'\n" "$1" "$(printf '%s' "$2" | sed "s/'/'\\\\''/g")"
 }
 
 if [ "$1" = "fds" ]; then
@@ -176,6 +184,7 @@ if [ "$1" = "fds" ]; then
     # loop through source script performing necessary transformation
     transform() {
         ignore_section=
+        ignore_line=
         current_section=
         while IFS= read -r line; do
             case "$line" in
@@ -184,9 +193,9 @@ if [ "$1" = "fds" ]; then
                     if [ $action = wrap -o $action == wrap_again ]; then
                         echo '### start: fds_state'
                         ignore_section=true
-                        echo "FDS_SOURCE=\"$FDS_SOURCE\""
-                        echo "FDS_SOURCE_TYPE=\"$FDS_SOURCE_TYPE\""
-                        echo "FDS_SOURCE_TIMESTAMP=$(date +%s)"
+                        emit_assign_var "FDS_SOURCE" "$FDS_SOURCE"
+                        emit_assign_var "FDS_SOURCE_TYPE" "$FDS_SOURCE_TYPE"
+                        emit_assign_var "FDS_SOURCE_TIMESTAMP" "$(date +%s)"
                     fi
                     ;;
                 '### end: fds_state')
@@ -201,7 +210,7 @@ if [ "$1" = "fds" ]; then
                     if [ "$action" == wrap -o "$action" == wrap_again ]; then
                         echo '### start: payload'
                         ignore_section=true
-                        echo "$payload"
+                        printf '%s\n' "$payload"
                     fi
                     ;;
                 '### end: payload')
@@ -216,21 +225,20 @@ if [ "$1" = "fds" ]; then
                     ;;
                 '# end: environment')
                     if [ "$action" == "set_variable" -a -n "$variable" ]; then
-                        # TODO: handle escaping of the value
-                        echo "export $variable=$value"
+                        emit_export_var "$variable" "$value"
+                        variable=
                     fi
                     current_section=
                     ;;
                 "export $variable="*)
                     case $action in
                         set_variable)
-                            # TODO: handle escaping of the value
-                            line="export $variable=$value"
+                            emit_export_var "$variable" "$value"
+                            ignore_line=true
                             variable=
-                            value=
                             ;;
                         unset_variable)
-                            line=""
+                            ignore_line=true
                             ;;
                         *)
                             # do nothing
@@ -240,8 +248,12 @@ if [ "$1" = "fds" ]; then
                 *)
                     ;;
             esac
-            if [ -z "$ignore_section"  ]; then
-                echo "$line"
+            if [ -z "$ignore_section" ]; then
+                if [ -z "$ignore_line" ]; then
+                    printf '%s\n' "$line"
+                else
+                    ignore_line=
+                fi
             fi
         done <"$FDS_SCRIPT_ABSOLUTE"
     }

@@ -52,7 +52,7 @@ fds_help() {
 
 fds_error() {
     echo "$2" 1>&2 # redirect to stderr
-    exit $1
+    exit "$1"
 }
 
 emit_export_var() {
@@ -139,7 +139,7 @@ if [ "$1" = "fds" ]; then
             shift
             case $1 in
                 source)
-                    echo "FDS_SOURCE_TYPE=$FDS_SOURCE_TYPE FDS_SOURCE=$FDS_SOURCE"
+                    echo "FDS_SOURCE_TYPE=$FDS_SOURCE_TYPE FDS_SOURCE=$FDS_SOURCE FDS_SOURCE_TIMESTAMP=$FDS_SOURCE_TIMESTAMP"
                     exit 0
                     ;;
                 *)
@@ -160,7 +160,7 @@ if [ "$1" = "fds" ]; then
         exit 0
     fi
     # read payload for wrap actions
-    if [ "$action" = "wrap" -o "$action" = "wrap_again" ]; then
+    if [ "$action" = "wrap" ] || [ "$action" = "wrap_again" ]; then
         case $FDS_SOURCE_TYPE in
             FILE)
                 payload=$(cat -- "$FDS_SOURCE")
@@ -190,7 +190,7 @@ if [ "$1" = "fds" ]; then
             case "$line" in
                 '### start: fds_state')
                     current_section=fds_state
-                    if [ $action = wrap -o $action == wrap_again ]; then
+                    if [ $action = wrap ] || [ $action = wrap_again ]; then
                         echo '### start: fds_state'
                         ignore_section=true
                         emit_assign_var "FDS_SOURCE" "$FDS_SOURCE"
@@ -207,7 +207,7 @@ if [ "$1" = "fds" ]; then
                     ;;
                 '### start: payload')
                     current_section=payload
-                    if [ "$action" == wrap -o "$action" == wrap_again ]; then
+                    if [ "$action" = wrap ] || [ "$action" = wrap_again ]; then
                         echo '### start: payload'
                         ignore_section=true
                         printf '%s\n' "$payload"
@@ -224,7 +224,7 @@ if [ "$1" = "fds" ]; then
                     current_section=environment
                     ;;
                 '# end: environment')
-                    if [ "$action" == "set_variable" -a -n "$variable" ]; then
+                    if [ "$action" = "set_variable" ] && [ -n "$variable" ]; then
                         emit_export_var "$variable" "$value"
                         variable=
                     fi

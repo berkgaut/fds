@@ -64,7 +64,7 @@ emit_assign_var() {
 }
 
 if [ "$1" = "fds" ]; then
-    action=none
+    action="none"
     variable=
     value=
     payload=
@@ -90,7 +90,7 @@ if [ "$1" = "fds" ]; then
                         if [ -z "$FDS_SOURCE_TYPE" ]; then
                             fds_error 1 "no previously set source, could not wrap --again, use wrap FILE or wrap --url URL"
                         fi
-                        action=wrap
+                        action="wrap"
                         destination="$FDS_SCRIPT_ABSOLUTE"
                         ;;
                     --url)
@@ -99,8 +99,8 @@ if [ "$1" = "fds" ]; then
                             fds_error 1 "wrap --url requires an URL parameter"
                         fi
                         FDS_SOURCE="$1"
-                        FDS_SOURCE_TYPE=URL
-                        action=wrap
+                        FDS_SOURCE_TYPE="URL"
+                        action="wrap"
                         shift
                         ;;
                     *)
@@ -108,8 +108,8 @@ if [ "$1" = "fds" ]; then
                             fds_error 1 "wrap requires a FILE parameter"
                         fi
                         FDS_SOURCE="$1"
-                        FDS_SOURCE_TYPE=FILE
-                        action=wrap
+                        FDS_SOURCE_TYPE="FILE"
+                        action="wrap"
                         shift
                 esac
             done
@@ -117,8 +117,8 @@ if [ "$1" = "fds" ]; then
         set)
             shift
             if fds_valid_varname "$1"; then
-                action=set_variable
-                variable=$1
+                action="set_variable"
+                variable="$1"
                 value="$2"
                 destination="$FDS_SCRIPT_ABSOLUTE"
             else
@@ -128,8 +128,8 @@ if [ "$1" = "fds" ]; then
         unset)
             shift
             if fds_valid_varname "$1"; then
-                action=unset_variable
-                variable=$1
+                action="unset_variable"
+                variable="$1"
                 destination="$FDS_SCRIPT_ABSOLUTE"
             else
                 fds_error 1 "VAR should be a valid variable name, $1 is not"
@@ -149,10 +149,10 @@ if [ "$1" = "fds" ]; then
             ;;
         help)
             shift
-            action=help
+            action="help"
             ;;
         *)
-            action=help
+            action="help"
             ;;
     esac
     if [ "$action" = "help" ]; then
@@ -163,13 +163,13 @@ if [ "$1" = "fds" ]; then
     if [ "$action" = "wrap" ] || [ "$action" = "wrap_again" ]; then
         case $FDS_SOURCE_TYPE in
             FILE)
-                payload=$(cat -- "$FDS_SOURCE")
+                payload="$(cat -- "$FDS_SOURCE")"
                 ;;
             URL)
                 if ! curl --version > /dev/null; then
                     fds_error 3 "missing curl"
                 fi
-                payload=$(curl --fail --show-error --silent --location --output - -- "$FDS_SOURCE")
+                payload="$(curl --fail --show-error --silent --location --output - -- "$FDS_SOURCE")"
                 ;;
             '')
                 fds_error 1 "unspecififed FDS_SOURCE_TYPE"
@@ -189,39 +189,39 @@ if [ "$1" = "fds" ]; then
         while IFS= read -r line; do
             case "$line" in
                 '### start: fds_state')
-                    current_section=fds_state
-                    if [ $action = wrap ] || [ $action = wrap_again ]; then
+                    current_section="fds_state"
+                    if [ $action = "wrap" ] || [ $action = "wrap_again" ]; then
                         echo '### start: fds_state'
-                        ignore_section=true
+                        ignore_section="true"
                         emit_assign_var "FDS_SOURCE" "$FDS_SOURCE"
                         emit_assign_var "FDS_SOURCE_TYPE" "$FDS_SOURCE_TYPE"
                         emit_assign_var "FDS_SOURCE_TIMESTAMP" "$(date +%s)"
                     fi
                     ;;
                 '### end: fds_state')
-                    if [ "$current_section" != fds_state ]; then
+                    if [ "$current_section" != "fds_state" ]; then
                         fds_error 20 "'end: fds_state' not preceeded by 'start: fds_state'"
                     fi
                     ignore_section=
                     current_section=
                     ;;
                 '### start: payload')
-                    current_section=payload
-                    if [ "$action" = wrap ] || [ "$action" = wrap_again ]; then
+                    current_section="payload"
+                    if [ "$action" = "wrap" ] || [ "$action" = "wrap_again" ]; then
                         echo '### start: payload'
-                        ignore_section=true
+                        ignore_section="true"
                         printf '%s\n' "$payload"
                     fi
                     ;;
                 '### end: payload')
-                    if [ "$current_section" != payload ]; then
+                    if [ "$current_section" != "payload" ]; then
                         fds_error 20 "'end: payload' not preceeded by 'start: payload'"
                     fi
                     ignore_section=
                     current_section=
                     ;;
                 '# start: environment')
-                    current_section=environment
+                    current_section="environment"
                     ;;
                 '# end: environment')
                     if [ "$action" = "set_variable" ] && [ -n "$variable" ]; then
@@ -234,11 +234,11 @@ if [ "$1" = "fds" ]; then
                     case $action in
                         set_variable)
                             emit_export_var "$variable" "$value"
-                            ignore_line=true
+                            ignore_line="true"
                             variable=
                             ;;
                         unset_variable)
-                            ignore_line=true
+                            ignore_line="true"
                             ;;
                         *)
                             # do nothing

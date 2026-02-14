@@ -37,38 +37,38 @@ FDS_ABSOLUTE_DIRECTORY=$(cd -- "$(dirname -- "$0")" > /dev/null 2>&1 && pwd)
 FDS_SCRIPT_NAME=$(basename -- "$0")
 FDS_SCRIPT_ABSOLUTE="${FDS_ABSOLUTE_DIRECTORY}"/"$FDS_SCRIPT_NAME"
 
-fds_valid_varname() {
-    case $1 in
-        ''|*[!A-Za-z0-9_]*|[0-9]*)
-            return 1 ;;  #false
-        *)
-            return 0 ;;  #true
-    esac
-}
-
 fds_help() {
     grep '^#|-' "$0" | sed -e 's/#|-//g'
 }
 
-fds_error() {
-    echo "$2" 1>&2 # redirect to stderr
-    exit "$1"
-}
+if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
+    fds_valid_varname() {
+        case $1 in
+            ''|*[!A-Za-z0-9_]*|[0-9]*)
+                return 1 ;;  #false
+            *)
+                return 0 ;;  #true
+        esac
+    }
 
-emit_export_var() {
-    printf "export %s='%s'\n" "$1" "$(printf '%s' "$2" | sed "s/'/'\\\\''/g")"
-}
+    fds_error() {
+        echo "$2" 1>&2 # redirect to stderr
+        exit "$1"
+    }
 
-emit_assign_var() {
-    printf "%s='%s'\n" "$1" "$(printf '%s' "$2" | sed "s/'/'\\\\''/g")"
-}
+    emit_export_var() {
+        printf "export %s='%s'\n" "$1" "$(printf '%s' "$2" | sed "s/'/'\\\\''/g")"
+    }
 
-if [ "$1" = "fds" ]; then
-    action="none"
-    variable=
-    value=
-    payload=
-    destination=
+    emit_assign_var() {
+        printf "%s='%s'\n" "$1" "$(printf '%s' "$2" | sed "s/'/'\\\\''/g")"
+    }
+
+    __fds_action="none"
+    __fds_variable=
+    __fds_value=
+    __fds_payload=
+    __fds_destination=
 
     shift
     case "$1" in
@@ -82,7 +82,7 @@ if [ "$1" = "fds" ]; then
                 case "$1" in
                     --output)
                         shift
-                        destination="$1"
+                        __fds_destination="$1"
                         shift
                         ;;
                     --again)
@@ -90,8 +90,8 @@ if [ "$1" = "fds" ]; then
                         if [ -z "$FDS_SOURCE_TYPE" ]; then
                             fds_error 1 "no previously set source, could not wrap --again, use wrap FILE or wrap --url URL"
                         fi
-                        action="wrap"
-                        destination="$FDS_SCRIPT_ABSOLUTE"
+                        __fds_action="wrap"
+                        __fds_destination="$FDS_SCRIPT_ABSOLUTE"
                         ;;
                     --url)
                         shift
@@ -100,7 +100,7 @@ if [ "$1" = "fds" ]; then
                         fi
                         FDS_SOURCE="$1"
                         FDS_SOURCE_TYPE="URL"
-                        action="wrap"
+                        __fds_action="wrap"
                         shift
                         ;;
                     *)
@@ -109,7 +109,7 @@ if [ "$1" = "fds" ]; then
                         fi
                         FDS_SOURCE="$1"
                         FDS_SOURCE_TYPE="FILE"
-                        action="wrap"
+                        __fds_action="wrap"
                         shift
                 esac
             done
@@ -117,10 +117,10 @@ if [ "$1" = "fds" ]; then
         set)
             shift
             if fds_valid_varname "$1"; then
-                action="set_variable"
-                variable="$1"
-                value="$2"
-                destination="$FDS_SCRIPT_ABSOLUTE"
+                __fds_action="set_variable"
+                __fds_variable="$1"
+                __fds_value="$2"
+                __fds_destination="$FDS_SCRIPT_ABSOLUTE"
             else
                 fds_error 1 "VAR should be a valid variable name, $1 is not"
             fi
@@ -128,9 +128,9 @@ if [ "$1" = "fds" ]; then
         unset)
             shift
             if fds_valid_varname "$1"; then
-                action="unset_variable"
-                variable="$1"
-                destination="$FDS_SCRIPT_ABSOLUTE"
+                __fds_action="unset_variable"
+                __fds_variable="$1"
+                __fds_destination="$FDS_SCRIPT_ABSOLUTE"
             else
                 fds_error 1 "VAR should be a valid variable name, $1 is not"
             fi
@@ -149,27 +149,27 @@ if [ "$1" = "fds" ]; then
             ;;
         help)
             shift
-            action="help"
+            __fds_action="help"
             ;;
         *)
-            action="help"
+            __fds_action="help"
             ;;
     esac
-    if [ "$action" = "help" ]; then
+    if [ "$__fds_action" = "help" ]; then
         fds_help
         exit 0
     fi
     # read payload for wrap actions
-    if [ "$action" = "wrap" ] || [ "$action" = "wrap_again" ]; then
+    if [ "$__fds_action" = "wrap" ]; then
         case $FDS_SOURCE_TYPE in
             FILE)
-                payload="$(cat -- "$FDS_SOURCE")"
+                __fds_payload="$(cat -- "$FDS_SOURCE")"
                 ;;
             URL)
                 if ! curl --version > /dev/null; then
                     fds_error 3 "missing curl"
                 fi
-                payload="$(curl --fail --show-error --silent --location --output - -- "$FDS_SOURCE")"
+                __fds_payload="$(curl --fail --show-error --silent --location --output - -- "$FDS_SOURCE")"
                 ;;
             '')
                 fds_error 1 "unspecififed FDS_SOURCE_TYPE"
@@ -179,66 +179,66 @@ if [ "$1" = "fds" ]; then
                 ;;
         esac
     else
-        payload=
+        __fds_payload=
     fi
     # loop through source script performing necessary transformation
     transform() {
-        ignore_section=
-        ignore_line=
-        current_section=
+        __fds_ignore_section=
+        __fds_ignore_line=
+        __fds_current_section=
         while IFS= read -r line; do
             case "$line" in
                 '### start: fds_state')
-                    current_section="fds_state"
-                    if [ $action = "wrap" ] || [ $action = "wrap_again" ]; then
+                    __fds_current_section="fds_state"
+                    if [ $__fds_action = "wrap" ]; then
                         echo '### start: fds_state'
-                        ignore_section="true"
+                        __fds_ignore_section="true"
                         emit_assign_var "FDS_SOURCE" "$FDS_SOURCE"
                         emit_assign_var "FDS_SOURCE_TYPE" "$FDS_SOURCE_TYPE"
                         emit_assign_var "FDS_SOURCE_TIMESTAMP" "$(date +%s)"
                     fi
                     ;;
                 '### end: fds_state')
-                    if [ "$current_section" != "fds_state" ]; then
+                    if [ "$__fds_current_section" != "fds_state" ]; then
                         fds_error 20 "'end: fds_state' not preceeded by 'start: fds_state'"
                     fi
-                    ignore_section=
-                    current_section=
+                    __fds_ignore_section=
+                    __fds_current_section=
                     ;;
                 '### start: payload')
-                    current_section="payload"
-                    if [ "$action" = "wrap" ] || [ "$action" = "wrap_again" ]; then
+                    __fds_current_section="payload"
+                    if [ "$__fds_action" = "wrap" ]; then
                         echo '### start: payload'
-                        ignore_section="true"
-                        printf '%s\n' "$payload"
+                        __fds_ignore_section="true"
+                        printf '%s\n' "$__fds_payload"
                     fi
                     ;;
                 '### end: payload')
-                    if [ "$current_section" != "payload" ]; then
+                    if [ "$__fds_current_section" != "payload" ]; then
                         fds_error 20 "'end: payload' not preceeded by 'start: payload'"
                     fi
-                    ignore_section=
-                    current_section=
+                    __fds_ignore_section=
+                    __fds_current_section=
                     ;;
                 '# start: environment')
-                    current_section="environment"
+                    __fds_current_section="environment"
                     ;;
                 '# end: environment')
-                    if [ "$action" = "set_variable" ] && [ -n "$variable" ]; then
-                        emit_export_var "$variable" "$value"
-                        variable=
+                    if [ "$__fds_action" = "set_variable" ] && [ -n "$__fds_variable" ]; then
+                        emit_export_var "$__fds_variable" "$__fds_value"
+                        __fds_variable=
                     fi
-                    current_section=
+                    __fds_current_section=
                     ;;
-                "export $variable="*)
-                    case $action in
+                "export $__fds_variable="*)
+                    case $__fds_action in
                         set_variable)
-                            emit_export_var "$variable" "$value"
-                            ignore_line="true"
-                            variable=
+                            emit_export_var "$__fds_variable" "$__fds_value"
+                            __fds_ignore_line="true"
+                            __fds_variable=
                             ;;
                         unset_variable)
-                            ignore_line="true"
+                            __fds_ignore_line="true"
                             ;;
                         *)
                             # do nothing
@@ -248,25 +248,25 @@ if [ "$1" = "fds" ]; then
                 *)
                     ;;
             esac
-            if [ -z "$ignore_section" ]; then
-                if [ -z "$ignore_line" ]; then
+            if [ -z "$__fds_ignore_section" ]; then
+                if [ -z "$__fds_ignore_line" ]; then
                     printf '%s\n' "$line"
                 else
-                    ignore_line=
+                    __fds_ignore_line=
                 fi
             fi
         done <"$FDS_SCRIPT_ABSOLUTE"
     }
-    case "$action" in
+    case "$__fds_action" in
         # modify this script
         wrap|set_variable|unset_variable)
-            if [ -z "$destination" ]; then
+            if [ -z "$__fds_destination" ]; then
                 transform
             else
-                temp_file="$(mktemp -t "$FDS_SCRIPT_NAME")"
-                transform > "$temp_file"
-                mv "$temp_file" "$destination"
-                chmod a+x "$destination"
+                __fds_temp_file="$(mktemp -t "$FDS_SCRIPT_NAME")"
+                transform > "$__fds_temp_file"
+                mv "$__fds_temp_file" "$__fds_destination"
+                chmod a+x "$__fds_destination"
             fi
             ;;
         # for other actions, no transformation

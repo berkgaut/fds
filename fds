@@ -2,7 +2,8 @@
 
 #|-fds - a self-modifying shell-script wrapper
 #  Rationale: NONE
-#  This script is inspired by self-contained Smalltalk VM images.
+#  This script is an experiment in storing state and self-modifying code together
+#  (yes, conceptually this is what Smalltalk VMs did since before the launch of Voyagers)
 # 
 #  An instance of this script packs together:
 #   - the wrapper script itself
@@ -15,15 +16,22 @@
 #|-The default action is to execute the payload script passing the args intact
 #  
 #|-If first arg is `fds`, the command is interpreted by fds wrapper script as follows
-#|- fds version
-#|- fds wrap FILE            output a copy of fds script using FILE as payload
-#|- fds wrap --url URL       output a copy of fds script downloading payload from URL
+#|- fds version              output version
+#|-
+#|- fds wrap [--output DEST] FILE
+#|-                          output a copy of fds script with appended script from FILE
+#|-                          write to standard output if --output is not specified
+#|-
+#|- fds wrap [--output DEST] --url URL
+#|-                          output a copy of fds script with appeneded script from URL
 #|-                          (requires `curl`)
+#|-                          write to standard output if --output is not specified
+#|-
 #|- fds wrap --again         modify the script, fetching the payload again
-#|- fds set VAR VALUE        set an environment for payload script
-#|- fds unset VAR            remove VAR from environment
+#|- fds set VAR VALUE        modify the script, remember an environment for payload script
+#|- fds unset VAR            modify the script, remove VAR from environment
 #|- fds show source          output the source of current payload (FILE or URL)
-#|- fds help
+#|- fds help                 output this help
 
 ### start: fds_state
 FDS_SOURCE=
@@ -84,13 +92,15 @@ if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
                 case "$1" in
                     --output)
                         shift
+                        if [ -z "$1" ]; then
+                            fds_error 1 "--output requires DESTINATION"
                         __fds_destination="$1"
                         shift
                         ;;
                     --again)
                         shift
                         if [ -z "$FDS_SOURCE_TYPE" ]; then
-                            fds_error 1 "no previously set source, could not wrap --again, use wrap FILE or wrap --url URL"
+                            fds_error 1 "no previously wrapped payload, could not wrap --again, use wrap FILE or wrap --url URL"
                         fi
                         __fds_action="wrap"
                         __fds_destination="$FDS_SCRIPT_ABSOLUTE"
@@ -106,15 +116,15 @@ if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
                         shift
                         ;;
                     *)
-                        if [ -z "$1" ]; then
-                            fds_error 1 "wrap requires a FILE parameter"
-                        fi
                         FDS_SOURCE="$1"
                         FDS_SOURCE_TYPE="FILE"
                         __fds_action="wrap"
                         shift
                 esac
             done
+            if [ -z "$__fds_action" ]; then
+                fds_error 1 "wrap requires a FILE, --url URL or --again"
+            fi
             ;;
         set)
             shift
@@ -161,7 +171,7 @@ if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
         fds_help
         exit 0
     fi
-    # read payload for wrap actions
+    # read payload for wrap
     if [ "$__fds_action" = "wrap" ]; then
         case $FDS_SOURCE_TYPE in
             FILE)
@@ -191,10 +201,14 @@ if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
         while IFS= read -r line; do
             case "$line" in
                 '### start: fds_state')
+                    if [ -n "$__fds_current_section" ]; then
+                        fds_error 20 "'start: fds_state' within $__fds_current_section section"
+                    fi
                     __fds_current_section="fds_state"
                     if [ $__fds_action = "wrap" ]; then
-                        echo '### start: fds_state'
+                        # replace fds_state section
                         __fds_ignore_section="true"
+                        echo '### start: fds_state'
                         emit_assign_var "FDS_SOURCE" "$FDS_SOURCE"
                         emit_assign_var "FDS_SOURCE_TYPE" "$FDS_SOURCE_TYPE"
                         emit_assign_var "FDS_SOURCE_TIMESTAMP" "$(date +%s)"
@@ -208,10 +222,14 @@ if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
                     __fds_current_section=
                     ;;
                 '### start: payload')
+                    if [ -n "$__fds_current_section" ]; then
+                        fds_error 20 "'start: payload' within $__fds_current_section section"
+                    fi
                     __fds_current_section="payload"
                     if [ "$__fds_action" = "wrap" ]; then
-                        echo '### start: payload'
+                        # replace payload section with new payload
                         __fds_ignore_section="true"
+                        echo '### start: payload'
                         printf '%s\n' "$__fds_payload"
                     fi
                     ;;
@@ -223,9 +241,15 @@ if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
                     __fds_current_section=
                     ;;
                 '# start: environment')
+                    if [ -n "$__fds_current_section" ]; then
+                        fds_error 20 "'start: environment' within $__fds_current_section section"
+                    fi
                     __fds_current_section="environment"
                     ;;
                 '# end: environment')
+                    if [ "$__fds_current_section" != "environment" ]; then
+                        fds_error 20 "'end: environment' not preceeded by 'start: environment'"
+                    fi
                     if [ "$__fds_action" = "set_variable" ] && [ -n "$__fds_variable" ]; then
                         emit_export_var "$__fds_variable" "$__fds_value"
                         __fds_variable=
@@ -233,19 +257,21 @@ if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
                     __fds_current_section=
                     ;;
                 "export $__fds_variable="*)
-                    case $__fds_action in
-                        set_variable)
-                            emit_export_var "$__fds_variable" "$__fds_value"
-                            __fds_ignore_line="true"
-                            __fds_variable=
-                            ;;
-                        unset_variable)
-                            __fds_ignore_line="true"
-                            ;;
-                        *)
-                            # do nothing
-                            ;;
-                    esac
+                    if [ "$__fds_current_section" = "environment" ]; then
+                        case $__fds_action in
+                            set_variable)
+                                emit_export_var "$__fds_variable" "$__fds_value"
+                                __fds_ignore_line="true"
+                                __fds_variable=
+                                ;;
+                            unset_variable)
+                                __fds_ignore_line="true"
+                                ;;
+                            *)
+                                # do nothing
+                                ;;
+                        esac
+                    fi
                     ;;
                 *)
                     ;;
@@ -285,7 +311,7 @@ fi
 
 ### start: payload
 
-echo "fds script with default payload"
+echo "fds script without payload"
 fds_help
 
 ### end: payload

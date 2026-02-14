@@ -1,0 +1,45 @@
+#!/bin/sh
+
+FDS=../fds
+
+fail() {
+    echo "$1"
+    exit 22
+}
+
+### 1
+
+if ! $FDS | grep 'fds - ' > /dev/null; then
+    fail "[1] should print help text"
+fi
+
+### 2
+
+$FDS wrap --output fds2 payload_1 
+if [ ! -x fds2 ]; then
+    fail "[2] should produce new executable script"
+fi
+
+### 3
+
+$FDS fds wrap --output fds3 payload_1 
+./fds3 fds set a "<<'>>"
+OUTPUT3="$(b=bbb ./fds3 arg1 arg2)"
+EXPECTED3="a=<<'>> b=bbb args=arg1 arg2"
+if [ "$OUTPUT3" != "$EXPECTED3" ]; then
+    fail "[3] expected output $EXPECTED3, output: $OUTPUT3"
+fi
+
+### 4
+
+$FDS fds wrap --output fds4 "I'm payload"
+OUTPUT4="$(./fds4)"
+EXPECTED4="hello from payload"
+if [ "$OUTPUT4" != "$EXPECTED4" ]; then
+    fail "[4] expected output $EXPECTED4, output: $OUTPUT4"
+fi
+
+if ! ./fds4 fds wrap --again; then
+    fail "[4] wrap --again should work"
+fi
+

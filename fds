@@ -70,7 +70,9 @@ if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
     __fds_payload=
     __fds_destination=
 
-    shift
+    if [ "$1" = "fds" ]; then
+        shift
+    fi
     case "$1" in
         version)
             echo "fds version ${FDS_VERSION}"

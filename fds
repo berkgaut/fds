@@ -245,13 +245,13 @@ if [ "${1-}" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
                     __fds_ignore_section=
                     __fds_current_section=
                     ;;
-                '# start: environment')
+                '### start: environment')
                     if [ -n "$__fds_current_section" ]; then
                         fds_error 20 "'start: environment' within $__fds_current_section section"
                     fi
                     __fds_current_section="environment"
                     ;;
-                '# end: environment')
+                '### end: environment')
                     if [ "$__fds_current_section" != "environment" ]; then
                         fds_error 20 "'end: environment' not preceeded by 'start: environment'"
                     fi
@@ -296,7 +296,7 @@ if [ "${1-}" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
             if [ -z "$__fds_destination" ]; then
                 transform
             else
-                __fds_temp_file="$(mktemp -t "$FDS_SCRIPT_NAME")"
+                __fds_temp_file="$(mktemp "${TMPDIR:-/tmp}/fds.XXXXXX")" || fds_error 11 "mktemp failed"
                 transform > "$__fds_temp_file"
                 mv "$__fds_temp_file" "$__fds_destination"
                 chmod a+x "$__fds_destination"
@@ -311,8 +311,8 @@ fi
 
 ### end: fds_wrapper_code
 
-# start: environment
-# end: environment
+### start: environment
+### end: environment
 
 ### start: payload
 

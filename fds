@@ -1,7 +1,8 @@
 #!/bin/sh
 
 #|-fds - a self-modifying shell-script wrapper
-#  Rationale: NONE
+#  Rationale: NONE. This is just for fun
+#
 #  This script is an experiment in storing state and self-modifying code together
 #  (yes, conceptually this is what Smalltalk VMs did since before the launch of Voyagers)
 # 
@@ -45,11 +46,14 @@ FDS_ABSOLUTE_DIRECTORY=$(cd -- "$(dirname -- "$0")" > /dev/null 2>&1 && pwd)
 FDS_SCRIPT_NAME=$(basename -- "$0")
 FDS_SCRIPT_ABSOLUTE="${FDS_ABSOLUTE_DIRECTORY}"/"$FDS_SCRIPT_NAME"
 
+set -o errexit
+set -o nounset
+
 fds_help() {
     grep '^#|-' "$0" | sed -e 's/#|-//g'
 }
 
-if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
+if [ "${1-}" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
     fds_valid_varname() {
         case $1 in
             ''|*[!A-Za-z0-9_]*|[0-9]*)
@@ -78,10 +82,10 @@ if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
     __fds_payload=
     __fds_destination=
 
-    if [ "$1" = "fds" ]; then
+    if [ "${1-}" = "fds" ]; then
         shift
     fi
-    case "$1" in
+    case "${1-}" in
         version)
             echo "fds version ${FDS_VERSION}"
             exit 0
@@ -94,6 +98,7 @@ if [ "$1" = "fds" ] || [ -z "$FDS_SOURCE_TYPE" ]; then
                         shift
                         if [ -z "$1" ]; then
                             fds_error 1 "--output requires DESTINATION"
+                        fi
                         __fds_destination="$1"
                         shift
                         ;;

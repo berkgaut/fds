@@ -1,0 +1,156 @@
+#!/bin/sh
+
+set -o errexit
+set -o nounset
+
+TESTS_DIRECTORY=$(cd -- "$(dirname -- "$0")" > /dev/null 2>&1 && pwd)
+FDS="$TESTS_DIRECTORY/../fds"
+
+# as some test files have spaces in their names,
+# we store files to cleanup in a temporary file
+# and then remove them
+cleanup_list=$(mktemp -t "fds_tests")
+
+add_cleanup_file() {
+    printf '%s\n' "$1" >> "$cleanup_list"
+}
+
+cleanup() {
+    if [ -f "$cleanup_list" ]; then
+        while IFS= read -r f; do
+            if [ -f "$f" ] || [ -d "$f" ] || [ -L "$f" ]; then
+                msg "cleaning up: $f"
+                rm -rf -- "$f"
+            fi
+        done < "$cleanup_list"
+        msg "cleaning up: $cleanup_list"
+        rm -f -- "$cleanup_list"
+    fi
+}
+
+trap "cleanup" INT TERM EXIT
+
+fail() {
+    echo "$1"
+    exit 22
+}
+
+msg() {
+    echo "$1" 1>&2 # redirect to stderr
+}
+
+msg "--- [1] should print help text"
+
+if ! $FDS | grep 'fds - ' > /dev/null; then
+    fail "[1] help text not found"
+fi
+
+
+msg "--- [2] wrap should produce an executable script"
+
+$FDS wrap --output fds2 "$TESTS_DIRECTORY/payload_1" ; add_cleanup_file fds2
+if [ ! -x fds2 ]; then
+    fail "[2] executable script not produced"
+fi
+
+
+msg "--- [3] set VAR VAL should set environment variables to payload"
+
+$FDS fds wrap --output fds3 "$TESTS_DIRECTORY/payload_1" ; add_cleanup_file fds3
+./fds3 fds set a "<<'>>"
+OUTPUT3_1="$(b=bbb ./fds3 arg1 arg2)"
+EXPECTED3_1="a=<<'>> b=bbb args=arg1 arg2"
+if [ "$OUTPUT3_1" != "$EXPECTED3_1" ]; then
+    fail "[3.1] expected output $EXPECTED3_1, output: $OUTPUT3_1"
+fi
+./fds3 fds unset a
+./fds3 fds set b "))|(("
+OUTPUT3_2="$(a=aaa ./fds3 arg1 arg2)"
+EXPECTED3_2="a=aaa b=))|(( args=arg1 arg2"
+if [ "$OUTPUT3_2" != "$EXPECTED3_2" ]; then
+    fail "[3.1] expected output $EXPECTED3_2, output: $OUTPUT3_2"
+fi
+
+
+msg "--- [4] payload file name could contain spaces and single quotes"
+
+$FDS fds wrap --output fds4 "$TESTS_DIRECTORY/I'm payload" ; add_cleanup_file fds4
+OUTPUT4="$(./fds4)"
+EXPECTED4="hello from payload"
+if [ "$OUTPUT4" != "$EXPECTED4" ]; then
+    fail "[4] expected output $EXPECTED4, output: $OUTPUT4"
+fi
+
+if ! ./fds4 fds wrap --again; then
+    fail "[4] wrap --again should work"
+fi
+
+
+msg "--- [5] wrap without --output emit to stdout"
+
+$FDS fds wrap "$TESTS_DIRECTORY/payload_1" > fds5 ; add_cleanup_file fds5
+chmod a+x fds5
+./fds5 fds set a ">>A<<"
+./fds5 fds set b ">>B<<"
+OUTPUT5="$(b=bbb ./fds5 1 2 3)"
+EXPECTED5="a=>>A<< b=>>B<< args=1 2 3"
+if [ "$OUTPUT5" != "$EXPECTED5" ]; then
+    fail "[5] expected output $EXPECTED5, output: $OUTPUT5"
+fi
+
+
+msg "--- [6] wrap with --url works"
+
+if ! $FDS wrap --output fds6 --url https://raw.githubusercontent.com/berkgaut/mnb-main/refs/heads/master/mnb; then
+    fail "[6] wrap --url failed"
+fi
+add_cleanup_file fds6
+
+
+msg "--- [7] wrap with --url fails when HTTP GET fails"
+
+if $FDS wrap --output fds7 --url https://raw.githubusercontent.com/berkgaut/mnb-main/refs/heads/master/NONEXISTENT; then
+    fail "[7] wrap --url should fail"
+fi
+if [ -f fds7 ]; then
+    fail "[7] output file should not exist after wrap failure"
+fi
+
+
+msg "-- [8] wrap with spaces in --output"
+OUTPUT_NAME_8="gaga saga laga"
+
+$FDS fds wrap "$TESTS_DIRECTORY/payload_1" --output "$OUTPUT_NAME_8" ; add_cleanup_file "$OUTPUT_NAME_8"
+if [ ! -x "./$OUTPUT_NAME_8" ]; then
+    fail "[8] expectation faild: $OUTPUT_NAME_8 should exist and be executable"
+fi
+
+
+msg "-- [9] works when script's directory has space in it's name"
+DIR_NAME_9="gaga saga"
+OUTPUT_PATH_9="$DIR_NAME_9/laga naga"
+mkdir "$DIR_NAME_9" ; add_cleanup_file "$DIR_NAME_9"
+$FDS wrap --output "$OUTPUT_PATH_9" "$TESTS_DIRECTORY/payload_1"
+"$OUTPUT_PATH_9" fds set a ">>'A'<<"
+"$OUTPUT_PATH_9" fds set b ">>'B'<<"
+OUTPUT9="$("$OUTPUT_PATH_9" 6 7 8)"
+EXPECTED9="a=>>'A'<< b=>>'B'<< args=6 7 8"
+if [ "$OUTPUT9" != "$EXPECTED9" ]; then
+    fail "[5] expected output $EXPECTED9, output: $OUTPUT9"
+fi
+
+msg "-- [10] works when script's directory is a symlink"
+DIR_NAME_10="foo bar"
+mkdir "$DIR_NAME_10" ; add_cleanup_file "$DIR_NAME_10"
+DIR_SYMLINK_NAME="a link to foo bar"
+ln -sf "$(pwd)/$DIR_NAME_10" "$DIR_SYMLINK_NAME" ; add_cleanup_file "$DIR_SYMLINK_NAME"
+OUTPUT_PATH_10="$DIR_SYMLINK_NAME/baga zaga"
+$FDS wrap --output "$OUTPUT_PATH_10" "$TESTS_DIRECTORY/payload_1"
+"$OUTPUT_PATH_10" fds set a ">>'A'<<"
+"$DIR_NAME_10/baga zaga" fds set b ">>'B'<<"
+OUTPUT10="$("$OUTPUT_PATH_9" 5 6 7)"
+EXPECTED10="a=>>'A'<< b=>>'B'<< args=5 6 7"
+if [ "$OUTPUT10" != "$EXPECTED10" ]; then
+    fail "[5] expected output $EXPECTED10, output: $OUTPUT10"
+fi
+

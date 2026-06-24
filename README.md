@@ -1,5 +1,7 @@
 # fds: A Self-contained Shell Organism
 
+![Static Badge](https://img.shields.io/badge/LLM--generated_content-none-grey?style=flat-square&labelColor=blue)
+
 A self-modifying quine, written in POSIX-compatible shell.
 
 I wanted to give it a try, that's why.
